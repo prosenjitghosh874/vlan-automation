@@ -1,0 +1,210 @@
+---
+# playbooks/vlan_create.yml
+#
+# Reproduces the captured manual implementation (VLAN 500 / Volvo_Testing on a
+# Catalyst IOS-XE switch) as automation, driven by the AWX survey fields:
+#   vlan_id, switch_ci, svi_ip_range, vlan_name, vlan_interfaces (+ vlan_action)
+#
+# Assumes the VLAN ID is ALREADY reserved in NSOT/IPAM for the site (the manual
+# run was done after the NSOT entry existed). NSOT pre-check is a later phase.
+#
+# Run from AWX (survey provides the vars) or CLI:
+#   ansible-playbook playbooks/vlan_create.yml \
+#     -e vlan_id=500 -e switch_ci=PNP_Switch.nplab.local \
+#     -e svi_ip_range=192.168.0.0/16 -e 'vlan_name=Volvo Testing' \
+#     -e vlan_interfaces=GigabitEthernet1/0/3
+
+- name: VLAN create (Catalyst IOS-XE)
+  hosts: "{{ switch_ci }}"
+  gather_facts: false
+  connection: ansible.netcommon.network_cli
+  vars:
+    ansible_network_os: cisco.ios.ios
+
+  tasks:
+    # ===== 0a. NSOT existence pre-check (NON-BLOCKING) ======================
+    # "Is this VLAN ID actually reserved in NSOT for the site before I touch
+    #  the switch?"  If not, we LOG it and keep going - we never pause the run.
+    - name: "NSOT pre-check skipped (no nautobot_url configured)"
+      debug:
+        msg: "NSOT check skipped: nautobot_url is not set. Proceeding without NSOT verification."
+      when: (nautobot_url | default('')) | length == 0
+
+    - name: "NSOT pre-check: query VLAN {{ vlan_id }} reservation"
+      ansible.builtin.uri:
+        url: >-
+          {{ nautobot_url }}/api/ipam/vlans/?vid={{ vlan_id }}{{
+            ('&location=' + (nsot_location | urlencode)) if (nsot_location | default('')) else '' }}
+        method: GET
+        headers:
+          Authorization: "Token {{ nautobot_token | default('') }}"
+          Accept: "application/json"
+        validate_certs: "{{ nsot_verify_ssl | default(true) }}"
+        return_content: true
+        timeout: 15
+        status_code: [200, 201, 400, 401, 403, 404, 500]
+      register: _nsot
+      delegate_to: localhost
+      changed_when: false
+      failed_when: false          # never pause the run on this check
+      when: (nautobot_url | default('')) | length > 0
+
+    - name: Evaluate NSOT reservation (non-blocking)
+      set_fact:
+        nsot_reserved: "{{ ((_nsot.json.count | default(0)) | int) > 0 if (_nsot is defined and _nsot.json is defined) else false }}"
+        nsot_results: "{{ (_nsot.json.results | default([])) if (_nsot is defined and _nsot.json is defined) else [] }}"
+      when: (nautobot_url | default('')) | length > 0
+
+    - name: "NSOT result: VLAN reserved"
+      debug:
+        msg: >-
+          NSOT OK: VLAN {{ vlan_id }} is reserved{{ (' at ' + nsot_location) if (nsot_location | default('')) else '' }}
+          (name='{{ nsot_results[0].name | default('?') }}',
+           status='{{ nsot_results[0].status.label | default(nsot_results[0].status.value) | default('?') }}').
+      when:
+        - (nautobot_url | default('')) | length > 0
+        - nsot_reserved | default(false)
+
+    - name: "NSOT WARNING: VLAN not reserved (logged, run continues)"
+      debug:
+        msg: >-
+          NSOT WARNING: VLAN {{ vlan_id }} is NOT reserved in NSOT{{ (' for ' + nsot_location) if (nsot_location | default('')) else '' }}.
+          This is logged for follow-up; proceeding with the switch change anyway (non-blocking).
+      when:
+        - (nautobot_url | default('')) | length > 0
+        - not (nsot_reserved | default(false))
+
+    # ----- 0b. Normalise survey input into device-safe values ---------------
+    - name: Sanitise VLAN name (IOS rejects spaces / specials; max 32 chars)
+      set_fact:
+        vlan_name_clean: >-
+          {{ (vlan_name | trim | regex_replace('\s+', '_')
+              | regex_replace('[^A-Za-z0-9_-]', ''))[:32] }}
+
+    - name: Derive SVI gateway + mask from the CIDR range
+      set_fact:
+        has_svi: "{{ (svi_ip_range | default('') | trim) | length > 0 }}"
+        svi_gateway: "{{ (svi_ip_range | ansible.utils.ipaddr('1') | ansible.utils.ipaddr('address')) if (svi_ip_range | default('') | trim) else '' }}"
+        svi_mask: "{{ (svi_ip_range | ansible.utils.ipaddr('netmask')) if (svi_ip_range | default('') | trim) else '' }}"
+
+    - name: Split interface list (comma / newline / space separated)
+      set_fact:
+        req_interfaces: "{{ vlan_interfaces | default('') | regex_replace('[,\\n]', ' ') | split() | map('trim') | select() | list }}"
+
+    - name: Show normalised inputs
+      debug:
+        msg:
+          - "VLAN {{ vlan_id }} name='{{ vlan_name_clean }}' (raw '{{ vlan_name }}')"
+          - "SVI: {{ 'yes ' + svi_gateway + ' ' + svi_mask if has_svi else 'no (L2-only)' }}"
+          - "Interfaces: {{ req_interfaces }}"
+
+    # ----- 1. Pre-check: is the VLAN already there? -------------------------
+    - name: Pre-check existing VLANs
+      cisco.ios.ios_command:
+        commands: "show vlan brief"
+      register: _pre_vlan
+
+    - name: Fail fast if VLAN ID already exists with a different name
+      vars:
+        _existing: "{{ _pre_vlan.stdout[0] | parse_vlan_brief('ios') }}"
+      assert:
+        that: >-
+          (vlan_id | int) not in _existing
+          or _existing[vlan_id | int].name == vlan_name_clean
+        fail_msg: "VLAN {{ vlan_id }} already exists as '{{ _existing[vlan_id | int].name | default('?') }}' (requested '{{ vlan_name_clean }}'). Aborting."
+        success_msg: "VLAN {{ vlan_id }} is free (or already matches) - proceeding."
+
+    # ----- 2. Detect interface mode so trunks get 'add', access get 'access' -
+    - name: Read switchport mode of requested interfaces
+      cisco.ios.ios_command:
+        commands: "show running-config interface {{ item }}"
+      loop: "{{ req_interfaces }}"
+      register: _intf_cfg
+
+    - name: Classify interfaces into trunk vs access
+      set_fact:
+        trunk_ifaces: "{{ _intf_cfg.results | selectattr('stdout', 'defined') | selectattr('stdout.0', 'search', 'switchport mode trunk') | map(attribute='item') | list }}"
+        access_ifaces: "{{ _intf_cfg.results | selectattr('stdout', 'defined') | rejectattr('stdout.0', 'search', 'switchport mode trunk') | map(attribute='item') | list }}"
+
+    - name: Show interface classification
+      debug:
+        msg: "trunk(add)={{ trunk_ifaces }}  access(assign)={{ access_ifaces }}"
+
+    # ----- 3. Render + push (matches captured config exactly) ---------------
+    - name: Render create config
+      set_fact:
+        _cfg_lines: "{{ lookup('template', 'vlan_create_ios.j2').split('\n') | reject('match', '^\\s*!?\\s*$') | list }}"
+
+    - name: Preview config (check mode)
+      debug:
+        var: _cfg_lines
+      when: ansible_check_mode
+
+    - name: Apply VLAN create
+      cisco.ios.ios_config:
+        lines: "{{ _cfg_lines }}"
+        match: line
+      register: _apply
+
+    # ----- 4. Validate in captured order: VLAN -> trunk -> SVI up ----------
+    #         (SVI protocol only comes up AFTER the VLAN is active on a trunk)
+    - name: Collect validation output
+      cisco.ios.ios_command:
+        commands:
+          - "show vlan brief"
+          - "show interfaces trunk"
+          - "show ip interface brief"
+          - "show running-config interface Vlan{{ vlan_id }}"
+      register: _val
+      when: not ansible_check_mode
+
+    - name: Parse validation facts
+      set_fact:
+        _vlan_row: "{{ (_val.stdout[0] | parse_vlan_brief('ios'))[vlan_id | int] | default({}) }}"
+        _trunks: "{{ _val.stdout[1] | parse_trunk_allowed('ios') }}"
+        _svi: "{{ _val.stdout[2] | parse_ip_int_brief('Vlan' + (vlan_id | string)) }}"
+      when: not ansible_check_mode
+
+    - name: Assert Layer 2 VLAN created and active
+      assert:
+        that:
+          - _vlan_row.name is defined
+          - _vlan_row.name == vlan_name_clean
+          - _vlan_row.status.startswith('active')
+        fail_msg: "VLAN {{ vlan_id }} not active/named correctly: {{ _vlan_row }}"
+        success_msg: "L2 VLAN {{ vlan_id }} '{{ _vlan_row.name }}' active."
+      when: not ansible_check_mode
+
+    - name: Assert VLAN is allowed AND active on each trunk
+      assert:
+        that:
+          - (vlan_id | int) in (_trunks[item].allowed | default([]))
+          - (vlan_id | int) in (_trunks[item].active | default([]))
+        fail_msg: "VLAN {{ vlan_id }} not active on trunk {{ item }}: {{ _trunks[item] | default('no trunk data') }}"
+        success_msg: "VLAN {{ vlan_id }} allowed+active on {{ item }}."
+      loop: "{{ trunk_ifaces }}"
+      when: not ansible_check_mode
+
+    - name: Assert SVI is up/up (only meaningful once a trunk carries the VLAN)
+      assert:
+        that:
+          - _svi.ip is defined and _svi.ip == svi_gateway
+          - _svi.status == 'up'
+          - _svi.protocol == 'up'
+        fail_msg: "SVI Vlan{{ vlan_id }} not up/up with {{ svi_gateway }}: {{ _svi }}"
+        success_msg: "SVI Vlan{{ vlan_id }} up/up, IP {{ _svi.ip }}."
+      when:
+        - not ansible_check_mode
+        - has_svi
+        - trunk_ifaces | length > 0
+
+    # ----- 5. Save once, after validation passes ---------------------------
+    - name: Save configuration
+      cisco.ios.ios_config:
+        save_when: always
+      when: not ansible_check_mode
+
+    - name: Result
+      debug:
+        msg: "VLAN {{ vlan_id }} '{{ vlan_name_clean }}' created and validated on {{ inventory_hostname }}."
+      when: not ansible_check_mode

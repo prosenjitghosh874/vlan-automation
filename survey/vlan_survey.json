@@ -1,0 +1,63 @@
+{
+  "name": "VLAN Create",
+  "description": "Captures the change-request inputs for VLAN creation (Catalyst IOS-XE). Maps 1:1 to the fields the requester provides in the SNOW change.",
+  "spec": [
+    {
+      "variable": "vlan_action",
+      "question_name": "Action",
+      "question_description": "Lifecycle action. Only 'create' is implemented in this phase.",
+      "type": "multiplechoice",
+      "choices": ["create", "modify", "remove"],
+      "default": "create",
+      "required": true
+    },
+    {
+      "variable": "vlan_id",
+      "question_name": "VLAN ID",
+      "question_description": "802.1Q VLAN ID (1-4094). Must already be reserved in NSOT/IPAM for this site.",
+      "type": "integer",
+      "min": 1,
+      "max": 4094,
+      "required": true
+    },
+    {
+      "variable": "switch_ci",
+      "question_name": "Switch CI info",
+      "question_description": "Target switch CI from the change (hostname or management IP). Example: PNP_Switch.nplab.local. Must match an inventory host.",
+      "type": "text",
+      "required": true
+    },
+    {
+      "variable": "svi_ip_range",
+      "question_name": "SVI IP range (CIDR)",
+      "question_description": "Subnet/prefix for the SVI gateway, e.g. 192.168.0.0/16. The gateway IP defaults to the first usable address (.1) and the mask is derived from the prefix. Leave blank for an L2-only VLAN (no SVI).",
+      "type": "text",
+      "required": false,
+      "default": ""
+    },
+    {
+      "variable": "vlan_name",
+      "question_name": "Purpose / VLAN name",
+      "question_description": "VLAN purpose or name, e.g. 'Volvo Testing'. Spaces and special characters are auto-converted to underscores before pushing (IOS rejects spaces in VLAN names) and truncated to 32 chars.",
+      "type": "text",
+      "required": true,
+      "max": 64
+    },
+    {
+      "variable": "vlan_interfaces",
+      "question_name": "Interface(s) to assign under the VLAN",
+      "question_description": "One or more interfaces to associate with the VLAN, comma or newline separated, e.g. GigabitEthernet1/0/3. Trunk ports get 'allowed vlan add'; access ports get 'switchport access vlan'.",
+      "type": "textarea",
+      "required": false,
+      "default": ""
+    },
+    {
+      "variable": "nsot_location",
+      "question_name": "Site / Location (NSOT)",
+      "question_description": "Optional. NSOT/Nautobot Location for the per-site VLAN reservation check, e.g. ASIA_IND_MUM_A1. Leave blank to match by VLAN ID only.",
+      "type": "text",
+      "required": false,
+      "default": ""
+    }
+  ]
+}

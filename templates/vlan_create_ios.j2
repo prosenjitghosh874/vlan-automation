@@ -1,0 +1,33 @@
+{#  vlan_create_ios.j2  -  reproduces the captured lab implementation         #}
+{#  (VLAN 500 / Volvo_Testing on PNP_Switch.nplab.local).                      #}
+{#  Inputs prepared by the playbook: vlan_id, vlan_name_clean, svi_gateway,    #}
+{#  svi_mask, has_svi, trunk_ifaces[], access_ifaces[].                        #}
+!
+! ===== VLAN {{ vlan_id }} ({{ vlan_name_clean }}) CREATE =====
+!
+! --- 1) Layer 2 VLAN ---
+vlan {{ vlan_id }}
+ name {{ vlan_name_clean }}
+!
+{% if has_svi %}
+! --- 2) SVI / gateway ---
+interface Vlan{{ vlan_id }}
+ description {{ vlan_name_clean }}
+ ip address {{ svi_gateway }} {{ svi_mask }}
+ no shutdown
+!
+{% endif %}
+{% for intf in trunk_ifaces %}
+! --- 3) add VLAN to existing trunk {{ intf }} (allowed-list already present) ---
+interface {{ intf }}
+ switchport trunk allowed vlan add {{ vlan_id }}
+!
+{% endfor %}
+{% for intf in access_ifaces %}
+! --- 3) assign access port {{ intf }} to VLAN ---
+interface {{ intf }}
+ switchport mode access
+ switchport access vlan {{ vlan_id }}
+!
+{% endfor %}
+end

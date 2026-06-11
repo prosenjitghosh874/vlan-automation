@@ -1,0 +1,11 @@
+---
+# --- NSOT (Nautobot) connection for the non-blocking pre-check ---
+# Leave nautobot_url empty to skip the NSOT check entirely (e.g. lab runs).
+nautobot_url: "{{ vault_nautobot_url | default('') }}"
+nautobot_token: "{{ vault_nautobot_token | default('') }}"
+nsot_verify_ssl: true
+
+# Optional: site/location for the per-site uniqueness check (Nautobot 2.x VLAN
+# IDs are unique per Location / VLAN Group). From the screenshot: ASIA_IND_MUM_A1.
+# If blank, the check matches by VLAN ID only and logs whatever location returns.
+nsot_location: "{{ nsot_location_override | default('') }}"

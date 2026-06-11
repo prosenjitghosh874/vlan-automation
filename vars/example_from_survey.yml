@@ -1,0 +1,8 @@
+---
+# Example of the values the AWX survey passes in (mirrors the captured run).
+vlan_action: create
+vlan_id: 500
+switch_ci: PNP_Switch.nplab.local
+svi_ip_range: 192.168.0.0/16     # gateway derived -> 192.168.0.1, mask 255.255.0.0
+vlan_name: "Volvo Testing"        # sanitised -> Volvo_Testing before push
+vlan_interfaces: GigabitEthernet1/0/3
