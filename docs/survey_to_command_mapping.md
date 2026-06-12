@@ -53,6 +53,33 @@ With a list already present, `add 500` appends (`222,500`) rather than pruning.
 The playbook reads each interface's running-config first and only uses `add` on
 ports already in `switchport mode trunk`; anything else is treated as access.
 
+## Multiple interfaces (canonicalisation + per-interface isolation)
+
+The interface field accepts several interfaces (comma, newline, or space
+separated), mixing trunk and access ports.
+
+- **Name canonicalisation:** every interface — and every key parsed from
+  `show interfaces trunk` — is normalised to one short form
+  (`GigabitEthernet1/0/3`, `gi 1/0/3`, `Gi1/0/3` → `Gi1/0/3`; `TenGigabitEthernet1/1`
+  → `Te1/1`; `Ethernet1/5` → `Eth1/5`; `Port-channel10` → `Po10`). This stops the
+  long-vs-short mismatch that would otherwise cause a *false* trunk-validation
+  failure.
+- **Per-interface isolation:** the L2 VLAN + SVI are pushed once (core change,
+  must succeed). Each interface's membership is then pushed in its own isolated
+  task — a bad/missing port is recorded and the others continue; the run is not
+  aborted.
+- **Tally in the run log:** a summary line records how many interfaces
+  configured and validated, with a per-interface verdict, e.g.
+
+  ```
+  Interfaces: 3/4 configured, 3/4 validated |
+  Gi1/0/3(trunk)=OK, Gi1/0/4(trunk)=CFG-FAIL, Gi1/0/10(access)=OK, Te1/1(trunk)=OK
+  ```
+
+  Trunk ports are validated as *allowed + active* on the trunk; access ports are
+  validated as configured. Set `fail_on_partial: true` to make the run fail when
+  any interface did not configure + validate (default is report-and-continue).
+
 ## Not yet captured (so not automated in this phase)
 
 - **Modify** and **Remove** flows — no captured session yet; same approach once captured.

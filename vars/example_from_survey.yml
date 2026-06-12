@@ -1,8 +1,9 @@
 ---
-# Example of the values the AWX survey passes in (mirrors the captured run).
+# Example survey payload (mirrors the captured run). switch_ci is now the IP.
 vlan_action: create
 vlan_id: 500
-switch_ci: PNP_Switch.nplab.local
-svi_ip_range: 192.168.0.0/16     # gateway derived -> 192.168.0.1, mask 255.255.0.0
-vlan_name: "Volvo Testing"        # sanitised -> Volvo_Testing before push
+switch_ci: 172.17.152.10          # switch management IP (registered via add_host)
+svi_ip_range: 192.168.0.0/16      # gateway -> 192.168.0.1, mask 255.255.0.0
+vlan_name: "Volvo Testing"         # sanitised -> Volvo_Testing before push
 vlan_interfaces: GigabitEthernet1/0/3
+# nsot_location: ASIA_IND_MUM_A1   # optional; not a survey field

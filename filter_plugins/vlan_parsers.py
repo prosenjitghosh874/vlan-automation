@@ -20,6 +20,51 @@ import re
 
 
 # --------------------------------------------------------------------------- #
+# Canonical interface name
+#   Cisco show output abbreviates (Gi1/0/3) while requesters may type the long
+#   form (GigabitEthernet1/0/3). Normalise BOTH sides to one canonical short
+#   form so validation lookups always match. Unknown types are returned as-is.
+# --------------------------------------------------------------------------- #
+_IFMAP = [
+    # long / specific first
+    ("twentyfivegig", "Twe"),
+    ("tengig", "Te"), ("ten", "Te"),
+    ("twogig", "Tw"),
+    ("fortygig", "Fo"),
+    ("fiftygig", "Fi"),
+    ("hundredgig", "Hu"),
+    ("gigabit", "Gi"), ("gig", "Gi"),
+    ("fastethernet", "Fa"), ("fast", "Fa"),
+    ("ethernet", "Eth"),
+    ("port-channel", "Po"), ("portchannel", "Po"), ("port", "Po"),
+    ("management", "Ma"), ("mgmt", "Ma"),
+    ("loopback", "Lo"),
+    ("vlan", "Vl"),
+    ("tunnel", "Tu"),
+    # short forms last
+    ("twe", "Twe"), ("tw", "Tw"), ("te", "Te"), ("fo", "Fo"), ("fi", "Fi"),
+    ("hu", "Hu"), ("gi", "Gi"), ("fa", "Fa"), ("eth", "Eth"), ("et", "Eth"),
+    ("po", "Po"), ("ma", "Ma"), ("lo", "Lo"), ("vl", "Vl"), ("tu", "Tu"),
+]
+
+
+def canonical_ifname(name):
+    """'GigabitEthernet1/0/3' / 'gi 1/0/3' / 'Gi1/0/3' -> 'Gi1/0/3'."""
+    if not name:
+        return name
+    s = str(name).strip()
+    m = re.match(r"^\s*([A-Za-z][A-Za-z\-]*?)\s*([0-9].*)$", s)
+    if not m:
+        return s
+    alpha = m.group(1).lower()
+    num = m.group(2).replace(" ", "")
+    for prefix, canon in _IFMAP:
+        if alpha.startswith(prefix):
+            return canon + num
+    return s
+
+
+# --------------------------------------------------------------------------- #
 # show vlan brief  /  show vlan
 # --------------------------------------------------------------------------- #
 def parse_vlan_brief(text, os_type="ios"):
@@ -163,6 +208,7 @@ def parse_trunk_allowed(text, os_type="ios"):
     result = {}
     for key, header in sections.items():
         for iface, vlans in _parse_trunk_section(text, header):
+            iface = canonical_ifname(iface)
             result.setdefault(iface, {"allowed": set(), "active": set()})
             result[iface][key] |= vlans
     return result
@@ -280,4 +326,5 @@ class FilterModule(object):
             "parse_ip_int_brief": parse_ip_int_brief,
             "parse_trunk_allowed": parse_trunk_allowed,
             "vlan_validation_report": vlan_validation_report,
+            "canonical_ifname": canonical_ifname,
         }

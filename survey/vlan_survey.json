@@ -50,14 +50,6 @@
       "type": "textarea",
       "required": false,
       "default": ""
-    },
-    {
-      "variable": "nsot_location",
-      "question_name": "Site / Location (NSOT)",
-      "question_description": "Optional. NSOT/Nautobot Location for the per-site VLAN reservation check, e.g. ASIA_IND_MUM_A1. Leave blank to match by VLAN ID only.",
-      "type": "text",
-      "required": false,
-      "default": ""
     }
   ]
 }

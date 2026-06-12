@@ -1,6 +1,5 @@
 ---
 # copy to group_vars/vault.yml and: ansible-vault encrypt group_vars/vault.yml
+# (Only NSOT here - switch login lives in the AWX Machine credential.)
 vault_nautobot_url: "https://nautobot.example.com"
 vault_nautobot_token: "0123456789abcdef0123456789abcdef01234567"
-vault_net_user: "svc_netauto"
-vault_net_pass: "CHANGE_ME"

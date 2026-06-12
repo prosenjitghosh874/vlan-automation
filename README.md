@@ -1,64 +1,82 @@
 # VLAN Create Automation (Catalyst IOS-XE)
 
 Automates VLAN creation exactly as captured in the lab run (VLAN 500 /
-Volvo_Testing on `PNP_Switch.nplab.local`), driven by the change-request fields
-collected through an AWX survey. The VLAN ID is assumed already reserved in
-NSOT/IPAM for the site (as the manual run was).
+Volvo_Testing), driven by the change-request fields collected through an AWX
+survey. The VLAN ID is assumed already reserved in NSOT/IPAM for the site.
+
+## Inventory model
+
+Inventory is **localhost only**. The switch is **not** in inventory — its
+**IP is passed at runtime in `switch_ci`** and registered dynamically with
+`add_host` (group `vlan_target`). Device login is supplied by the **AWX Machine
+credential** (injected as `ansible_user` / `ansible_password` /
+`ansible_become_password`), not stored in the repo.
 
 ## What the requester provides (AWX survey)
 
-1. **VLAN ID** 2. **Switch CI info** 3. **SVI IP range (CIDR)**
-4. **Purpose / VLAN name** 5. **Interface(s) to assign**
+1. **VLAN ID** 2. **Switch CI info** (switch management IP)
+3. **SVI IP range (CIDR)** 4. **Purpose / VLAN name** 5. **Interface(s)**
 
-Import `survey/vlan_survey.json` into the AWX Job Template survey.
+Import `survey/vlan_survey.json` into the Job Template survey. (`nsot_location`
+is intentionally not a survey field; set it in `group_vars/all.yml` or pass
+`-e nsot_location=...` when per-site NSOT scoping is wanted.)
 
-## Run from CLI (dry run first)
+## AWX Job Template setup (VLAN_Create)
+
+1. **Inventory:** an inventory whose only host is `localhost`.
+2. **Project:** VLAN_Automation (synced to the repo).
+3. **Playbook:** `playbooks/vlan_create.yml`.
+4. **Credentials:** attach a **Machine** credential for the switch SSH/enable
+   login. If the enable password differs from the login password, set it in the
+   credential's *Privilege Escalation Password* field. (Add a **Vault**
+   credential too only if you use NSOT and keep its token in `group_vars/vault.yml`.)
+5. **Survey:** import `survey/vlan_survey.json`; mark `vlan_id`, `switch_ci`,
+   `vlan_name` required.
+6. **First run:** tick **Check** (prompt on launch → Check) to preview the
+   rendered config without pushing, then run for real.
+
+## Run from CLI (test without AWX)
 
 ```bash
 ansible-galaxy collection install cisco.ios ansible.netcommon ansible.utils
 
-ansible-playbook playbooks/vlan_create.yml -e @vars/example_from_survey.yml --check
-ansible-playbook playbooks/vlan_create.yml -e @vars/example_from_survey.yml
+ansible-playbook playbooks/vlan_create.yml -e @vars/example_from_survey.yml \
+  -e ansible_user=admin -e ansible_password=secret --check     # preview
+ansible-playbook playbooks/vlan_create.yml -e @vars/example_from_survey.yml \
+  -e ansible_user=admin -e ansible_password=secret             # apply
 ```
 
 ## What it does (mirrors the capture)
 
-1. **NSOT existence pre-check (non-blocking, first step)** — queries Nautobot for
-   the VLAN ID at the site. If it is not reserved, it logs a warning and keeps
-   going; it never pauses the run. Skipped if `nautobot_url` is blank.
-2. Normalises inputs — sanitises the VLAN name (spaces → `_`, IOS rejects spaces),
-   derives gateway (`.1`) and mask from the CIDR.
-3. Pre-checks `show vlan brief` and aborts if the ID already exists with a
-   different name.
-4. Reads each interface's running-config and classifies trunk vs access, so
-   `switchport trunk allowed vlan add` is only used on existing trunks (the safe,
-   captured behaviour — never prunes other VLANs).
-5. Pushes the L2 VLAN, SVI, and trunk membership.
-6. Validates in the captured order — VLAN active → VLAN on trunk
-   (allowed+active+forwarding) → SVI up/up — because the SVI protocol only comes
-   up once the VLAN is active on a trunk.
-7. Saves once after validation passes.
+1. **Play 1 (localhost):** non-blocking NSOT existence check (skipped if
+   `nautobot_url` is blank), then `add_host` registers the switch IP as a target.
+2. **Play 2 (the switch):** normalises inputs — sanitises the VLAN name
+   (spaces → `_`, IOS rejects spaces), derives gateway (`.1`) and mask from the
+   CIDR; pre-checks `show vlan brief`; classifies each interface trunk vs access
+   so `allowed vlan add` is only used on existing trunks; pushes L2 VLAN + SVI +
+   trunk membership; validates in captured order (VLAN active → on trunk
+   allowed+active → SVI up/up); saves once.
 
 Every run writes a **timestamped log** (`logs/vlan_id<ID>_<timestamp>.log` and
-`.json`) capturing each task's outcome and a final summary. See
-`docs/survey_to_command_mapping.md`.
+`.json`) capturing each task's outcome and a final summary. In AWX the full run
+output is also kept in the job record. See `docs/survey_to_command_mapping.md`.
 
 ## Files
 
 | Path | Purpose |
 |------|---------|
-| `survey/vlan_survey.json` | AWX survey capturing the request fields |
-| `playbooks/vlan_create.yml` | the create automation (NSOT check → push → validate) |
+| `survey/vlan_survey.json` | AWX survey (5 request fields) |
+| `playbooks/vlan_create.yml` | localhost prep + dynamic-target device play |
 | `templates/vlan_create_ios.j2` | config template (matches captured commands) |
 | `filter_plugins/vlan_parsers.py` | parses show vlan brief / ip int br / trunk |
 | `callback_plugins/run_logger.py` | timestamped per-run log (right + wrong) |
 | `group_vars/all.yml` | NSOT URL/token/location (vault-backed) |
+| `inventory/hosts.yml` | localhost only |
 | `vars/example_from_survey.yml` | example survey payload |
 | `docs/survey_to_command_mapping.md` | proof it matches the captured run |
 
 ## Scope (this phase)
 
-Catalyst IOS-XE **create** only, with a non-blocking NSOT existence check and
-per-run logging. Modify/remove, NSOT status flip, and Nexus are next once their
-flows are captured the same way. The automation **consumes** a VLAN ID that was
-already decided and reserved upstream — it does not allocate IDs itself.
+Catalyst IOS-XE **create** only, with a non-blocking NSOT check and per-run
+logging. The automation **consumes** a VLAN ID decided/reserved upstream — it
+does not allocate IDs. Modify/remove, NSOT status flip, and Nexus are next.

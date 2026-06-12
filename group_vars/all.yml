@@ -5,7 +5,17 @@ nautobot_url: "{{ vault_nautobot_url | default('') }}"
 nautobot_token: "{{ vault_nautobot_token | default('') }}"
 nsot_verify_ssl: true
 
-# Optional: site/location for the per-site uniqueness check (Nautobot 2.x VLAN
-# IDs are unique per Location / VLAN Group). From the screenshot: ASIA_IND_MUM_A1.
-# If blank, the check matches by VLAN ID only and logs whatever location returns.
+# Optional per-site scope for the NSOT VLAN-uniqueness check (Nautobot 2.x VLAN
+# IDs are unique per Location). NOT a survey field - set here or pass -e
+# nsot_location=ASIA_IND_MUM_A1 when you want per-site scoping. Blank = match by
+# VLAN ID only.
 nsot_location: "{{ nsot_location_override | default('') }}"
+
+# NOTE: switch SSH/enable credentials are NOT stored here. They come from the
+# AWX Machine credential attached to the Job Template and are injected as
+# ansible_user / ansible_password / ansible_become_password at runtime.
+
+# Multi-interface behaviour: per-interface failures are isolated and reported in
+# the run log (partial success allowed). Set true to make the run FAIL when any
+# interface did not configure+validate.
+fail_on_partial: false
